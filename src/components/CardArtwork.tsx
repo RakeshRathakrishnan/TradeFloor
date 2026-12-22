@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ShieldCheck, Sparkles } from "lucide-react";
+import { apiBaseUrl } from "../lib/api";
 
 interface CardArtworkProps {
   name: string;
@@ -19,7 +20,7 @@ function proxiedSrc(url?: string): string | undefined {
   try {
     const u = new URL(url, window.location.origin);
     if (u.hostname === "en.onepiece-cardgame.com") {
-      return "/api/img?u=" + encodeURIComponent(u.toString());
+      return `${apiBaseUrl()}/api/img?u=` + encodeURIComponent(u.toString());
     }
   } catch {
     // fall through

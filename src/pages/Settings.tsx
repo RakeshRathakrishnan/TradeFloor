@@ -67,7 +67,7 @@ export const Settings: React.FC = () => {
   async function handleDeleteAccount() {
     try {
       const res = await api.deleteAccount();
-      setStoredToken(null);
+      setStoredToken(null, "signout");
       await refreshUser();
       bumpData();
       setConfirmDelete(false);
@@ -248,20 +248,24 @@ export const Settings: React.FC = () => {
       <div className="surface-card rounded-2xl p-5 space-y-3">
         <h2 className="text-sm font-bold">Data Export &amp; Legal</h2>
         <div className="flex flex-wrap gap-2">
-          <a
-            href="/api/export/csv?type=inventory"
-            download="tradefloor-inventory.csv"
+          <button
+            type="button"
+            onClick={() => {
+              api.downloadCsv("inventory").catch((err: any) => toast(err?.message || "Could not export CSV", "error"));
+            }}
             className="h-9 px-3.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" /> Export Inventory CSV
-          </a>
-          <a
-            href="/api/export/csv?type=sales"
-            download="tradefloor-sales.csv"
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              api.downloadCsv("sales").catch((err: any) => toast(err?.message || "Could not export CSV", "error"));
+            }}
             className="h-9 px-3.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" /> Export Sales CSV
-          </a>
+          </button>
           <button
             onClick={() => setLegalDoc("privacy")}
             className="h-9 px-3.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-xs font-semibold inline-flex items-center gap-1.5"

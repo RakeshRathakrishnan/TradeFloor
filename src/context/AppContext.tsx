@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import type { NavTab, QueuedMutation, ShowSession, UserProfile } from "../types";
-import { api, setStoredToken } from "../lib/api";
+import { ApiError, api, setStoredToken } from "../lib/api";
 import {
   getForcedOffline,
   getPendingQueue,
@@ -27,8 +27,10 @@ interface AppContextValue {
   usdToCadRate: number;
   setCurrency: (c: "CAD" | "USD") => Promise<void>;
   updateSettings: (patch: Partial<UserProfile>) => Promise<void>;
-  refreshUser: () => Promise<void>;
-  signOutToDemo: () => Promise<void>;
+  refreshUser: () => Promise<UserProfile | null>;
+  signOut: () => Promise<void>;
+  authMode: "signin" | "signup";
+  openAuth: (mode: "signin" | "signup") => void;
   dataVersion: number;
   bumpData: () => void;
   toast: (message: string, tone?: "success" | "error" | "info") => void;
@@ -61,6 +63,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dataVersion, setDataVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signup");
   const [quickAddOpen, setQuickAddOpen] = useState(false);
 
   const [activeShow, setActiveShow] = useState<ShowSession | null>(null);
@@ -105,10 +108,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const saved = localStorage.getItem("tradefloor_theme");
           if (saved === "dark" || saved === "light") setTheme(saved);
-        } catch {}
+        } catch {
+          // ignore storage restrictions
+        }
       }
+      return u;
     } catch {
-      // ignore
+      setUser(null);
+      return null;
     } finally {
       setLoadingUser(false);
     }
@@ -118,6 +125,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshUser();
     refreshActiveShow();
   }, [refreshUser, refreshActiveShow]);
+
+  useEffect(() => {
+    const onExpired = () => {
+      toast("Your session expired. Please sign in.", "info");
+      setAuthMode("signin");
+      setAuthModalOpen(true);
+      void refreshUser();
+    };
+    window.addEventListener("tradefloor:session-expired", onExpired);
+    return () => window.removeEventListener("tradefloor:session-expired", onExpired);
+  }, [refreshUser, toast]);
 
   useEffect(() => {
     refreshActiveShow();
@@ -158,6 +176,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSyncing(true);
     const remaining: QueuedMutation[] = [];
     let syncedCount = 0;
+    let rejectedCount = 0;
 
     for (const item of current) {
       try {
@@ -167,8 +186,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await api.sellCard(item.cardId, item.payload);
         }
         syncedCount++;
-      } catch {
-        remaining.push(item);
+      } catch (err) {
+        const permanent =
+          err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 429;
+        if (permanent) rejectedCount++;
+        else remaining.push(item);
       }
     }
 
@@ -179,6 +201,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (syncedCount > 0) {
       bumpData();
       toast(`Synced ${syncedCount} queued deal${syncedCount > 1 ? "s" : ""} to TradeFloor`, "success");
+    }
+    if (rejectedCount > 0) {
+      toast(`${rejectedCount} queued deal${rejectedCount > 1 ? "s were" : " was"} rejected and removed`, "error");
     }
     if (remaining.length > 0) {
       toast(`${remaining.length} item(s) still waiting to sync`, "info");
@@ -256,11 +281,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateSettings, toast]
   );
 
-  const signOutToDemo = useCallback(async () => {
-    setStoredToken(null);
-    await refreshUser();
+  const openAuth = useCallback((mode: "signin" | "signup") => {
+    setAuthMode(mode);
+    setAuthModalOpen(true);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    setStoredToken(null, "signout");
+    const next = await refreshUser();
     bumpData();
-    toast("Switched back to Demo Vendor Workspace", "info");
+    toast(next?.is_demo ? "Switched back to the demo workspace" : "Signed out", "info");
   }, [refreshUser, bumpData, toast]);
 
   return (
@@ -277,7 +307,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrency,
         updateSettings,
         refreshUser,
-        signOutToDemo,
+        signOut,
+        authMode,
+        openAuth,
         dataVersion,
         bumpData,
         toast,

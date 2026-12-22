@@ -114,13 +114,15 @@ export const Vault: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <a
-            href="/api/export/csv?type=inventory"
-            download="tradefloor-inventory.csv"
+          <button
+            type="button"
+            onClick={() => {
+              api.downloadCsv("inventory").catch((err: any) => toast(err?.message || "Could not export CSV", "error"));
+            }}
             className="h-9 px-3 rounded-xl surface-card text-xs font-semibold flex items-center gap-1.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
           >
             <Download className="w-3.5 h-3.5" /> CSV
-          </a>
+          </button>
           <button
             onClick={() => setQuickAddOpen(true)}
             className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"

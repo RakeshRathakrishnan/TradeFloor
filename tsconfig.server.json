@@ -12,5 +12,8 @@
   },
   "include": [
     "server/**/*.ts"
+  ],
+  "exclude": [
+    "server/test/**"
   ]
 }

@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
-import type { Request, Response, NextFunction } from "express";
-import { db, getDemoUserId } from "./db.js";
+import type { NextFunction, Request, Response } from "express";
+import { isDemoEnabled, tokenSecret, tokenTtlMs } from "./config.js";
+import { db } from "./db.js";
+import { HttpError } from "./http.js";
 
-const TOKEN_SECRET = process.env.TRADEFLOOR_TOKEN_SECRET || process.env.CARDSTOCK_TOKEN_SECRET || "tradefloor-v2-secret-2026";
+const USER_COLUMNS = `id, email, username, vendor_name, currency, usd_to_cad_rate,
+  default_cash_pct, default_trade_pct, default_fee_pct, theme, is_demo, created_at`;
 
 export interface AuthUser {
   id: number;
@@ -21,57 +24,115 @@ export interface AuthUser {
 
 export interface AuthedRequest extends Request {
   user?: AuthUser;
+  authFailure?: "expired" | "invalid";
 }
 
-export function signToken(userId: number): string {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, iat: Date.now() })).toString("base64url");
-  const sig = crypto.createHmac("sha256", TOKEN_SECRET).update(payload).digest("base64url");
+export function signToken(userId: number, ttlMs = tokenTtlMs()): string {
+  const payload = Buffer.from(
+    JSON.stringify({ uid: userId, iat: Date.now(), exp: Date.now() + ttlMs })
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", tokenSecret()).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 
-export function verifyToken(token: string): number | null {
+export function verifyToken(token: string): { uid: number } | { error: "expired" | "invalid" } {
   const parts = token.split(".");
-  if (parts.length !== 2) return null;
+  if (parts.length !== 2) return { error: "invalid" };
   const [payload, sig] = parts;
-  const expected = crypto.createHmac("sha256", TOKEN_SECRET).update(payload).digest("base64url");
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const expected = crypto.createHmac("sha256", tokenSecret()).update(payload).digest("base64url");
+  const actualBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    return { error: "invalid" };
+  }
   try {
-    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return typeof parsed.uid === "number" ? parsed.uid : null;
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      uid?: unknown;
+      exp?: unknown;
+    };
+    if (typeof parsed.uid !== "number" || !Number.isInteger(parsed.uid)) return { error: "invalid" };
+    if (typeof parsed.exp !== "number") return { error: "invalid" };
+    if (Date.now() >= parsed.exp) return { error: "expired" };
+    return { uid: parsed.uid };
   } catch {
-    return null;
+    return { error: "invalid" };
   }
 }
 
-export function getUserById(id: number): AuthUser | null {
-  const row = db
-    .prepare(
-      `SELECT id, email, username, vendor_name, currency, usd_to_cad_rate,
-              default_cash_pct, default_trade_pct, default_fee_pct, theme, is_demo, created_at
-       FROM users WHERE id = ?`
-    )
-    .get(id) as AuthUser | undefined;
+export async function getUserById(id: number): Promise<AuthUser | null> {
+  const row = await db().one<AuthUser>(`SELECT ${USER_COLUMNS} FROM tradefloor.users WHERE id = $1`, [id]);
   return row ?? null;
 }
 
-export function attachWorkspaceUser(req: AuthedRequest, _res: Response, next: NextFunction): void {
-  const header = req.headers.authorization;
-  if (header?.startsWith("Bearer ")) {
-    const uid = verifyToken(header.slice(7).trim());
-    if (uid) {
-      const user = getUserById(uid);
-      if (user) {
-        req.user = user;
-        return next();
+export async function getDemoUser(): Promise<AuthUser | null> {
+  if (!isDemoEnabled()) return null;
+  const row = await db().one<AuthUser>(
+    `SELECT ${USER_COLUMNS} FROM tradefloor.users WHERE is_demo = 1 LIMIT 1`
+  );
+  return row ?? null;
+}
+
+export async function attachWorkspaceUser(req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const header = req.headers.authorization;
+    if (header?.startsWith("Bearer ")) {
+      const result = verifyToken(header.slice(7).trim());
+      if ("uid" in result) {
+        const user = await getUserById(result.uid);
+        if (user) {
+          req.user = user;
+          next();
+          return;
+        }
       }
+      req.authFailure = "error" in result && result.error === "expired" ? "expired" : "invalid";
+      next();
+      return;
     }
+    if (isDemoEnabled()) {
+      const demo = await getDemoUser();
+      if (demo) req.user = demo;
+    }
+    next();
+  } catch (err) {
+    next(err);
   }
-  const demoId = getDemoUserId();
-  const demoUser = getUserById(demoId);
-  if (demoUser) {
-    req.user = demoUser;
+}
+
+export function requireUser(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (req.path === "/auth/me") {
+    if (req.user) {
+      next();
+      return;
+    }
+    if (req.authFailure) {
+      res.status(401).json({
+        error: "Your session expired. Please sign in.",
+        code: "session_expired",
+      });
+      return;
+    }
+    res.json({ user: null });
+    return;
   }
-  next();
+
+  if (req.user) {
+    next();
+    return;
+  }
+
+  if (req.authFailure) {
+    res.status(401).json({
+      error: "Your session expired. Please sign in.",
+      code: "session_expired",
+    });
+    return;
+  }
+
+  res.status(401).json({ error: "Sign in required.", code: "unauthenticated" });
+}
+
+export function currentUser(req: AuthedRequest): AuthUser {
+  if (!req.user) throw new HttpError(401, "Sign in required.");
+  return req.user;
 }

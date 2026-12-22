@@ -13,7 +13,7 @@ import {
   Lock,
   CalendarRange,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, isOfflineFailure } from "../lib/api";
 import { useApp } from "../context/AppContext";
 import {
   convertCadToDisplay,
@@ -73,41 +73,12 @@ export const DealDesk: React.FC = () => {
   } = useApp();
 
   const [inventory, setInventory] = useState<InventoryCard[]>([]);
-  const [tradeIns, setTradeIns] = useState<TradeInItem[]>([
-    {
-      id: "sample-in-1",
-      name: "Giratina V (Alt Art)",
-      game: "Pokémon",
-      setName: "Lost Origin",
-      cardNumber: "186/196",
-      rarity: "Ultra Rare",
-      condition: "NM",
-      gradingCompany: "Raw",
-      grade: "",
-      marketValueCad: 610,
-      quantity: 1,
-      imageUrl: "https://images.pokemontcg.io/swsh11/186_hires.png",
-    },
-  ]);
-  const [outgoing, setOutgoing] = useState<OutgoingItem[]>([
-    {
-      id: "sample-out-1",
-      name: "Charizard ex (SIR)",
-      game: "Pokémon",
-      setName: "Scarlet & Violet 151",
-      cardNumber: "199/165",
-      gradingCompany: "PSA",
-      grade: "10",
-      costBasisCad: 495,
-      askingPriceCad: 780,
-      quantity: 1,
-      imageUrl: "https://images.pokemontcg.io/sv3pt5/199_hires.png",
-    },
-  ]);
+  const [tradeIns, setTradeIns] = useState<TradeInItem[]>([]);
+  const [outgoing, setOutgoing] = useState<OutgoingItem[]>([]);
 
   const [cashBuyPct, setCashBuyPct] = useState<number>(user?.default_cash_pct ?? 70);
   const [tradeInPct, setTradeInPct] = useState<number>(user?.default_trade_pct ?? 80);
-  const [showEvent, setShowEvent] = useState(activeShow?.name || "Toronto Card Expo — Winter 2026");
+  const [showEvent, setShowEvent] = useState(activeShow?.name || "");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Cash");
   const [customerName, setCustomerName] = useState("");
   const [lookupTarget, setLookupTarget] = useState<"tradeIn" | "outgoing" | null>(null);
@@ -251,13 +222,16 @@ export const DealDesk: React.FC = () => {
       setCustomerName("");
       bumpData();
     } catch (err: any) {
-      // Fallback to offline queue if network dropped mid-request
-      enqueueOfflineMutation({
-        type: "deal-desk-close",
-        label: `Deal (${tradeIns.length} in / ${outgoing.length} out)`,
-        payload,
-      });
-      toast("Connection lost — deal saved to Offline Queue for auto-sync", "info");
+      if (isOfflineFailure(err)) {
+        enqueueOfflineMutation({
+          type: "deal-desk-close",
+          label: `Deal (${tradeIns.length} in / ${outgoing.length} out)`,
+          payload,
+        });
+        toast("Connection lost — deal saved to Offline Queue for auto-sync", "info");
+      } else {
+        toast(err?.message || "Could not close the deal.", "error");
+      }
     } finally {
       setClosing(false);
     }

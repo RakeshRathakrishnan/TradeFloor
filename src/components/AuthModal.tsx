@@ -1,21 +1,27 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X, ShieldCheck } from "lucide-react";
 import { api, setStoredToken } from "../lib/api";
 import { useApp } from "../context/AppContext";
 
 export const AuthModal: React.FC = () => {
-  const { authModalOpen, setAuthModalOpen, user, refreshUser, bumpData, signOutToDemo, toast } = useApp();
-  const [mode, setMode] = useState<"signin" | "signup">("signup");
+  const { authModalOpen, setAuthModalOpen, authMode, user, refreshUser, bumpData, signOut, toast } = useApp();
+  const [mode, setMode] = useState<"signin" | "signup">(authMode);
+
+  useEffect(() => {
+    if (authModalOpen) setMode(authMode);
+  }, [authModalOpen, authMode]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [vendorName, setVendorName] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   if (!authModalOpen) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
+    setError("");
     try {
       const res =
         mode === "signup"
@@ -33,7 +39,9 @@ export const AuthModal: React.FC = () => {
       toast(mode === "signup" ? "Vendor account created!" : "Signed in to TradeFloor");
       setAuthModalOpen(false);
     } catch (err: any) {
-      toast(err.message || "Authentication failed", "error");
+      const message = err.message || "Authentication failed";
+      setError(message);
+      toast(message, "error");
     } finally {
       setLoading(false);
     }
@@ -67,7 +75,7 @@ export const AuthModal: React.FC = () => {
               </div>
               <button
                 onClick={async () => {
-                  await signOutToDemo();
+                  await signOut();
                   setAuthModalOpen(false);
                 }}
                 className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-black/10 dark:bg-white/10"
@@ -134,6 +142,11 @@ export const AuthModal: React.FC = () => {
                 className="w-full h-10 px-3 rounded-xl bg-slate-100 dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.08] text-sm"
               />
             </div>
+            {error && (
+              <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {error}
+              </p>
+            )}
             <button
               type="submit"
               disabled={loading}

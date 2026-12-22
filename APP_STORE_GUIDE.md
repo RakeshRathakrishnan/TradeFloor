@@ -5,7 +5,7 @@ TradeFloor is pre-configured with **Capacitor 6** (`com.tradefloor.app`), iOS sa
 ## 1. Prerequisites (on macOS)
 - **Xcode 15+** installed from the Mac App Store
 - **CocoaPods**: `sudo gem install cocoapods` (or `brew install cocoapods`)
-- **Node.js 22+** (Node 24 recommended)
+- **Node.js 22** (the version pinned in `.node-version`)
 - An **Apple Developer Program** membership ($99/year)
 
 ## 2. Build & Open the Native iOS Project
@@ -25,7 +25,7 @@ npx cap open ios
 5. Replace the default AppIcon asset in `ios/App/App/Assets.xcassets/AppIcon.appiconset` with `public/icon-512.png` (or a 1024×1024 export of `public/logo.png`).
 
 ## 4. Production API Endpoint
-When running inside the native iOS wrapper, point API calls to your hosted TradeFloor backend (e.g., Railway, Fly.io, or Render) by setting `server.url` or proxying `/api` to your HTTPS backend domain.
+Build the web assets with `VITE_API_BASE_URL` set to the hosted API origin (no `/api` suffix), then sync Capacitor. The iOS webview origin (`https://localhost`) is allowed by the API CORS rules. Leave `VITE_API_BASE_URL` empty for a same-origin web deploy. Do not put a demo password or token secret in the app binary.
 
 ## 5. TestFlight & App Store Connect
 1. In Xcode, select **Any iOS Device (arm64)** &rarr; **Product &rarr; Archive**.
@@ -39,4 +39,4 @@ When running inside the native iOS wrapper, point API calls to your hosted Trade
 ## 6. Apple Review Checklist (Already Built In)
 - [x] **Guideline 5.1.1(v) Account Deletion**: Working self-serve account & data deletion in *Settings &rarr; Danger Zone*.
 - [x] **Guideline 4.2 Minimum Functionality**: Native-feeling mobile bottom tab navigation, Deal Desk show calculator, real-time lookup, and offline-safe CSV export.
-- [x] **Guideline 2.1 Demo Access**: Instant Demo Vendor Workspace opens on launch with rich sample inventory so Apple Reviewers can test every workflow immediately without creating an account.
+- [x] **Guideline 2.1 Demo Access**: Reviewers can create an account in the app. A shared demo workspace is not public unless the server is started with `TRADEFLOOR_DEMO=1` and a `TRADEFLOOR_DEMO_PASSWORD` supplied outside the repo.

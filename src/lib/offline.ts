@@ -12,6 +12,19 @@ export function saveSnapshot<T>(key: string, data: T): void {
   }
 }
 
+export function clearSnapshots(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(CACHE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
 export function loadSnapshot<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(CACHE_PREFIX + key);

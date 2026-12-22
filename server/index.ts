@@ -1,31 +1,56 @@
-import express from "express";
-import cors from "cors";
-import path from "node:path";
-import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-import { initDatabase } from "./db.js";
-import { apiRouter } from "./routes.js";
+import { loadEnvFile } from "./envfile.js";
 
-initDatabase();
+loadEnvFile();
 
-const app = express();
-const PORT = Number(process.env.PORT || 3001);
+const { assertProductionConfig } = await import("./config.js");
+const { migrate } = await import("./migrate.js");
+const { seedDemoIfEnabled } = await import("./demo.js");
+const { createApp } = await import("./app.js");
+const { closePool } = await import("./db.js");
 
-app.use(cors());
-app.use(express.json({ limit: "2mb" }));
+try {
+  assertProductionConfig();
+  const applied = await migrate();
+  if (applied.length > 0) console.log(`Applied migrations: ${applied.join(", ")}`);
+  const demo = await seedDemoIfEnabled();
+  if (demo.password && demo.email) {
+    console.log(`Demo workspace ready for ${demo.email}`);
+    console.log("Demo password (generated for local development, shown once):");
+    console.log(demo.password);
+  }
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  try {
+    await closePool();
+  } catch {
+    // Ignore pool shutdown errors on the failure path.
+  }
+  process.exit(1);
+}
 
-app.use("/api", apiRouter);
+const port = Number(process.env.PORT || 3001);
+const app = createApp();
+const server = app.listen(port, "0.0.0.0", () => {
+  console.log(`TradeFloor listening on port ${port}`);
+});
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const distDir = path.resolve(__dirname, "..", "dist");
+let shuttingDown = false;
 
-if (fs.existsSync(path.join(distDir, "index.html"))) {
-  app.use(express.static(distDir));
-  app.get("*", (_req, res) => {
-    res.sendFile(path.join(distDir, "index.html"));
+function shutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Received ${signal}, shutting down`);
+  const timer = setTimeout(() => process.exit(1), 10_000);
+  timer.unref();
+  server.close(() => {
+    closePool()
+      .catch((err) => console.error(err))
+      .finally(() => {
+        clearTimeout(timer);
+        process.exit(0);
+      });
   });
 }
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`TradeFloor Vendor OS running at http://localhost:${PORT}`);
-});
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
