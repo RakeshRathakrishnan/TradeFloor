@@ -11,10 +11,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  CheckCircle2,
-  AlertCircle,
-  Info,
-  X,
   WifiOff,
   Wifi,
   RefreshCw,
@@ -48,8 +44,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     toggleTheme,
     currency,
     setCurrency,
-    toasts,
-    dismissToast,
     setQuickAddOpen,
     setAuthModalOpen,
     isOffline,
@@ -316,23 +310,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       </nav>
 
-      {/* Toast Stack */}
-      <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900 dark:bg-[#141C27] text-white border border-white/10 shadow-xl text-sm"
-          >
-            {t.tone === "success" && <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />}
-            {t.tone === "error" && <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />}
-            {t.tone === "info" && <Info className="w-4 h-4 text-sky-400 flex-shrink-0" />}
-            <span className="flex-1 text-xs font-medium">{t.message}</span>
-            <button onClick={() => dismissToast(t.id)} className="text-slate-400 hover:text-white">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ))}
-      </div>
     </div>
   );
 };

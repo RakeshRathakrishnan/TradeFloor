@@ -79,13 +79,15 @@ export const SalesLedger: React.FC = () => {
               <CalendarRange className="w-3.5 h-3.5" /> Show P&amp;L
             </button>
           )}
-          <a
-            href="/api/export/csv?type=sales"
-            download="tradefloor-sales.csv"
+          <button
+            type="button"
+            onClick={() => {
+              api.downloadCsv("sales").catch((err: any) => toast(err?.message || "Could not export CSV", "error"));
+            }}
             className="h-9 px-3.5 rounded-xl surface-card text-xs font-semibold flex items-center gap-1.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
           >
             <Download className="w-3.5 h-3.5" /> Export Sales CSV
-          </a>
+          </button>
         </div>
       </div>
 

@@ -6,9 +6,33 @@ import type {
   ShowSession,
   UserProfile,
 } from "../types";
-import { getForcedOffline, loadSnapshot, saveSnapshot } from "./offline";
+import { clearSnapshots, getForcedOffline, loadSnapshot, savePendingQueue, saveSnapshot } from "./offline";
 
 const TOKEN_KEY = "tradefloor_auth_token";
+const HAD_SESSION_KEY = "tradefloor_had_session";
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** True when the request never reached a definitive application response. */
+export function isOfflineFailure(err: unknown): boolean {
+  if (err instanceof ApiError) return err.status === 0 || err.status >= 502;
+  return err instanceof TypeError;
+}
+
+export function apiBaseUrl(): string {
+  const raw = (import.meta.env.VITE_API_BASE_URL ?? "").trim();
+  return raw.replace(/\/+$/, "");
+}
 
 export function getStoredToken(): string | null {
   try {
@@ -18,13 +42,43 @@ export function getStoredToken(): string | null {
   }
 }
 
-export function setStoredToken(token: string | null): void {
+let sessionExpiryNotified = false;
+
+export function setStoredToken(token: string | null, reason: "session" | "expired" | "signout" = "session"): void {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    const previous = getStoredToken();
+    if (token) {
+      const hadSession = localStorage.getItem(HAD_SESSION_KEY) === "1";
+      const switchingAccounts = Boolean(previous && previous !== token);
+      const fromAnonymous = !previous && !hadSession;
+      if (switchingAccounts || fromAnonymous) {
+        clearSnapshots();
+        savePendingQueue([]);
+      }
+      localStorage.setItem(TOKEN_KEY, token);
+      localStorage.setItem(HAD_SESSION_KEY, "1");
+      sessionExpiryNotified = false;
+      return;
+    }
+
+    localStorage.removeItem(TOKEN_KEY);
+    if (reason === "signout") {
+      localStorage.removeItem(HAD_SESSION_KEY);
+      clearSnapshots();
+      savePendingQueue([]);
+    } else if (reason === "expired") {
+      clearSnapshots();
+    }
   } catch {
     // ignore storage restrictions
   }
+}
+
+function notifySessionExpired(): void {
+  setStoredToken(null, "expired");
+  if (sessionExpiryNotified || typeof window === "undefined") return;
+  sessionExpiryNotified = true;
+  window.dispatchEvent(new Event("tradefloor:session-expired"));
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -33,14 +87,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string> | undefined),
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${apiBaseUrl()}/api${path}`, { ...init, headers });
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
+    throw new ApiError(0, "Network request failed.");
   }
 
-  const res = await fetch(`/api${path}`, { ...init, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const message = typeof data.error === "string" ? data.error : `Request failed (${res.status})`;
+    const code = typeof data.code === "string" ? data.code : undefined;
+    const authAttempt = path.startsWith("/auth/signin") || path.startsWith("/auth/signup");
+    if (res.status === 401 && token && !authAttempt) notifySessionExpired();
+    throw new ApiError(res.status, message, code);
   }
   return data as T;
 }
@@ -56,10 +119,32 @@ async function cachedGet<T>(cacheKey: string, path: string): Promise<T> {
     saveSnapshot(cacheKey, fresh);
     return fresh;
   } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err;
     const cached = loadSnapshot<T>(cacheKey);
     if (cached) return cached;
     throw err;
   }
+}
+
+export async function downloadCsv(type: "inventory" | "sales"): Promise<void> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${apiBaseUrl()}/api/export/csv?type=${type}`, { headers });
+  if (res.status === 401 && token) {
+    notifySessionExpired();
+    throw new ApiError(401, "Your session expired. Please sign in.", "session_expired");
+  }
+  if (!res.ok) throw new ApiError(res.status, "Could not export CSV.");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = type === "sales" ? "tradefloor-sales.csv" : "tradefloor-inventory.csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 export const api = {
@@ -152,4 +237,6 @@ export const api = {
 
   updateSettings: (payload: Partial<UserProfile>) =>
     request<{ settings: UserProfile }>("/settings", { method: "PUT", body: JSON.stringify(payload) }),
+
+  downloadCsv,
 };

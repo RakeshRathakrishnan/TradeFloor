@@ -6,3 +6,4 @@ dist-server/
 *.db-shm
 *.db-wal
 .env*
+!.env.example
